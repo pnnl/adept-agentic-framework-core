@@ -95,6 +95,12 @@ If you use ADEPT in your research, please cite:
 
 > George, A., Bilbao, A., Agarwal, K., Mejia-Rodriguez, D., Samantray, S., Kim, H., Rice, P. S., Jacob, B., Baer, M., Raugei, S., Cheung, M. S., & Rigor, P. (2025). ADEPT: A Pedagogical Framework for Integrating Agentic AI with Deterministic Scientific Workflows. Zenodo. https://doi.org/10.5281/zenodo.17315801
 
+**Note on the technical report:** The report was prepared using an internal deployment of ADEPT.
+The features it describes were added to this repository in
+[PR #14](https://github.com/pnnl/adept-agentic-framework-core/pull/14): the nsjail code-execution
+sandbox with networking disabled and resource limits (§2.4), plugin auto-discovery (§2.5, Chapter 6),
+and the security probes as automated tests (§3.3).
+
 ---
 
 ## Documentation & Resources

@@ -108,7 +108,8 @@ sandbox_mcp_server:
   # "nsjail": Runs code in an nsjail jail inside the sandbox pod (no network, minimal read-only filesystem,
   #           resource limits). Plot capture and custom images fall back to the docker backend, so this
   #           also needs privileged mode and the host's docker socket.
-  backend: "nsjail" # Default: the nsjail sandbox. Set to "kubernetes" if your cluster forbids privileged pods.
+  backend: "kubernetes" # Set to "nsjail" for the nsjail sandbox (needs a privileged pod), or "docker" for local
+                        # Docker Desktop.
 
   # -- Settings for the 'docker' and 'nsjail' backends. These are ignored if backend is 'kubernetes'.
   dockerBackend:
