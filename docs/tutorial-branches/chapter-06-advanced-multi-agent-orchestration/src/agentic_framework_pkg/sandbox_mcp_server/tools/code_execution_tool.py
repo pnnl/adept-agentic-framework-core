@@ -7,7 +7,6 @@ import os
 import uuid
 import time
 import shlex
-import subprocess
 
 # Setup logging
 logger = get_logger(__name__)
