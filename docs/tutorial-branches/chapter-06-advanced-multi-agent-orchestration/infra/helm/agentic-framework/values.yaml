@@ -102,12 +102,13 @@ sandbox_mcp_server:
     type: ClusterIP
     port: 8082
   # -- Backend for code execution. Options: "kubernetes", "docker", or "nsjail".
-  # "kubernetes": Executes code in ephemeral pods. Requires RBAC permissions. More secure for clusters.
+  # "kubernetes": Executes code in ephemeral pods. Requires RBAC permissions. ADEPT applies no network,
+  #           user or resource restrictions to these pods; isolation depends on your cluster's policies.
   # "docker": Uses Docker-out-of-Docker. Requires privileged mode and mounting the host's docker socket. Simpler for local dev.
   # "nsjail": Runs code in an nsjail jail inside the sandbox pod (no network, minimal read-only filesystem,
   #           resource limits). Plot capture and custom images fall back to the docker backend, so this
   #           also needs privileged mode and the host's docker socket.
-  backend: "kubernetes" # <-- SET THIS TO "nsjail" (or "docker") FOR YOUR LOCAL DOCKER DESKTOP SETUP
+  backend: "nsjail" # Default: the nsjail sandbox. Set to "kubernetes" if your cluster forbids privileged pods.
 
   # -- Settings for the 'docker' and 'nsjail' backends. These are ignored if backend is 'kubernetes'.
   dockerBackend:

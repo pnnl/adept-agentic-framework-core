@@ -15,6 +15,15 @@ logger = get_logger(__name__)
 # "nsjail": run code in an nsjail jail inside this container (plot capture and custom
 #           images still use llm-sandbox). "docker": always use llm-sandbox.
 SANDBOX_BACKEND = os.getenv("SANDBOX_BACKEND", "docker").lower()
+
+# Container settings for the llm-sandbox (Docker) path, used for plots, custom images and
+# SANDBOX_BACKEND=docker: no network, plus memory and process limits.
+DOCKER_SANDBOX_RUNTIME_CONFIGS = {
+    "network_mode": "none",
+    "mem_limit": os.getenv("SANDBOX_DOCKER_MEMORY", "512m"),
+    "memswap_limit": os.getenv("SANDBOX_DOCKER_MEMORY", "512m"),  # no swap on top of the limit
+    "pids_limit": int(os.getenv("SANDBOX_DOCKER_PIDS_LIMIT", "64")),
+}
 if SANDBOX_BACKEND == "nsjail":
     if nsjail_runner.is_available():
         logger.info(
@@ -74,6 +83,7 @@ def _run_code_in_sandbox_sync(
         "execution_timeout": exec_timeout,
         # Enable plotting only for python and only if requested
         "enable_plotting": generate_plot and language.lower() == "python",
+        "runtime_configs": dict(DOCKER_SANDBOX_RUNTIME_CONFIGS),
     }
     if sandbox_image:
         session_params["image"] = sandbox_image  # 'image' is the correct parameter name
@@ -199,7 +209,8 @@ def register_tools(mcp: FastMCP):
         filesystem, an unprivileged user, and limits on time, CPU, memory, processes and open files.
         Only the Python standard library is available in the jail. If 'generate_plot' is True (Python) or
         'sandbox_image' is set, the code runs in an llm-sandbox Docker container instead, which can
-        capture matplotlib/seaborn plots and use the image's packages.
+        capture matplotlib/seaborn plots and use the image's packages. That container also has
+        no network access and memory and process limits.
 
         Args:
             ctx: FastMCP Context.
