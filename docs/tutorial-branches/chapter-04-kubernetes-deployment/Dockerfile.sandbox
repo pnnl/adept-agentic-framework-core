@@ -7,13 +7,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     make pkg-config protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth=1 https://github.com/google/nsjail.git /nsjail-src \
+# Pin nsjail to a release tag so sandbox builds are reproducible.
+ARG NSJAIL_VERSION=3.6
+RUN git clone --depth=1 --branch ${NSJAIL_VERSION} https://github.com/google/nsjail.git /nsjail-src \
     && cd /nsjail-src \
     && make -j"$(nproc)" \
     && cp nsjail /usr/local/bin/nsjail
 
-# Verify nsjail binary is functional
-RUN nsjail --help > /dev/null 2>&1 || (echo "nsjail binary check failed" && exit 1)
+# Check the binary runs (nsjail --help prints usage but exits non-zero)
+RUN nsjail --help 2>&1 | grep -q "Usage"
 
 # ── main sandbox image ─────────────────────────────────────────────────────────
 FROM python:3.11-slim
@@ -37,7 +39,7 @@ ENV PYTHONUNBUFFERED 1
 # Install system dependencies for llm-sandbox (Docker-out-of-Docker) and nsjail runtime libs
 # build-essential is needed for some pip packages that compile C code.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential git docker.io \
-    libprotobuf32 libnl-route-3-200 && \
+    libprotobuf32 libnl-route-3-200 nodejs && \
     apt-get clean && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/*

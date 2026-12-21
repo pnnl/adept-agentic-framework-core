@@ -104,13 +104,15 @@ sandbox_mcp_server:
   # -- Backend for code execution. Options: "kubernetes", "docker", or "nsjail".
   # "kubernetes": Executes code in ephemeral pods. Requires RBAC permissions. More secure for clusters.
   # "docker": Uses Docker-out-of-Docker. Requires privileged mode and mounting the host's docker socket. Simpler for local dev.
-  # "nsjail": Uses Docker-out-of-Docker with nsjail process-level isolation (namespace, network, resource limits).
-  backend: "kubernetes" # <-- SET THIS TO "nsjail" FOR LOCAL DOCKER DESKTOP WITH FULL ISOLATION
+  # "nsjail": Runs code in an nsjail jail inside the sandbox pod (no network, minimal read-only filesystem,
+  #           resource limits). Plot capture and custom images fall back to the docker backend, so this
+  #           also needs privileged mode and the host's docker socket.
+  backend: "kubernetes" # <-- SET THIS TO "nsjail" (or "docker") FOR YOUR LOCAL DOCKER DESKTOP SETUP
 
-  # -- Settings for the 'docker' backend. These are ignored if backend is 'kubernetes'.
+  # -- Settings for the 'docker' and 'nsjail' backends. These are ignored if backend is 'kubernetes'.
   dockerBackend:
-    # -- CRITICAL: Required for nsjail process isolation and Docker-out-of-Docker with the docker backend.
-    # nsjail needs CAP_SYS_ADMIN for namespace creation; Docker-out-of-Docker needs socket access.
+    # -- CRITICAL: nsjail needs privileged mode to create Linux namespaces. The docker socket mounted
+    # below gives the pod root-equivalent access to the node's Docker daemon.
     # Understand the security implications before enabling this in production.
     privileged: true
     # -- Path to the Docker socket on the host machine.

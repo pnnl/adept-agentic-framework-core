@@ -88,3 +88,8 @@ target-version = "py311" # Align with project's requires-python
 [tool.ruff.lint]
 select = ["E"] #, "F", "I", "W", "C", "N", "D", "B", "T", "S", "A", "G"] # A common set of rules
 ignore = ["E501"] # Ignore line too long
+
+[tool.pytest.ini_options]
+markers = [
+    "nsjail: runs code in a real nsjail jail (needs Linux and a privileged container)",
+]

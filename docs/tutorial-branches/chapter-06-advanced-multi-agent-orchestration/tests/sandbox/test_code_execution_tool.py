@@ -1,241 +1,140 @@
-"""Tests for nsjail integration in code_execution_tool.py.
+"""Routing tests for the execute_code MCP tool.
 
-These tests validate the nsjail execution path, command construction,
-network isolation (A4), and resource limits (A5) without requiring
-a real Docker daemon or nsjail binary — all external calls are mocked.
+These go through the registered ``execute_code`` tool, so they check which backend a
+request actually reaches. The backends themselves are mocked; real nsjail runs are
+covered in test_nsjail_runner.py.
 """
 
-import os
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import patch, MagicMock
+
+import agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool as cet
+
+OK_RESULT = {"stdout": "42\n", "stderr": "", "exit_code": 0, "plots": []}
 
 
-# ── helpers ────────────────────────────────────────────────────────────────────
+class _CapturingMCP:
+    """Minimal stand-in for FastMCP that captures the decorated tool function."""
+
+    def __init__(self):
+        self.tools = {}
+
+    def tool(self, *args, **kwargs):
+        def decorator(fn):
+            self.tools[fn.__name__] = fn
+            return fn
+
+        return decorator
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch):
-    """Ensure a predictable environment for every test."""
-    monkeypatch.setenv("SANDBOX_BACKEND", "nsjail")
-    monkeypatch.setenv("NSJAIL_BINARY_PATH", "/usr/local/bin/nsjail")
+@pytest.fixture
+def execute_code():
+    mcp = _CapturingMCP()
+    cet.register_tools(mcp)
+    return mcp.tools["execute_code"]
 
 
-# ── _build_nsjail_command ──────────────────────────────────────────────────────
+@pytest.fixture
+def ctx():
+    c = MagicMock()
+    c.info = AsyncMock()
+    c.warning = AsyncMock()
+    c.error = AsyncMock()
+    return c
 
 
-def test_build_nsjail_command_structure():
-    """_build_nsjail_command returns a list starting with the nsjail binary
-    and ending with the interpreter and script path."""
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _build_nsjail_command,
-    )
-
-    cmd = _build_nsjail_command("/usr/local/bin/python3", "/tmp/user_code.py")
-    assert cmd[0] == "/usr/local/bin/nsjail"
-    assert "--mode" in cmd and "once" in cmd
-    assert "--" in cmd
-    assert cmd[-2] == "/usr/local/bin/python3"
-    assert cmd[-1] == "/tmp/user_code.py"
+@pytest.fixture
+def backends(monkeypatch):
+    """Mock both backends and report which one was called."""
+    nsjail_run = MagicMock(return_value=OK_RESULT)
+    docker_run = MagicMock(return_value=OK_RESULT)
+    monkeypatch.setattr(cet.nsjail_runner, "run_in_nsjail", nsjail_run)
+    monkeypatch.setattr(cet.nsjail_runner, "is_available", lambda: True)
+    monkeypatch.setattr(cet, "_run_code_in_sandbox_sync", docker_run)
+    monkeypatch.setattr(cet, "LLM_SANDBOX_AVAILABLE", True)
+    return {"nsjail": nsjail_run, "docker": docker_run}
 
 
-def test_build_nsjail_command_uid_gid():
-    """nsjail command must run as unprivileged user 65534 (nobody)."""
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _build_nsjail_command,
-    )
-
-    cmd = _build_nsjail_command("/usr/local/bin/python3", "/tmp/user_code.py")
-    uid_idx = cmd.index("--user") + 1
-    gid_idx = cmd.index("--group") + 1
-    assert cmd[uid_idx] == "65534"
-    assert cmd[gid_idx] == "65534"
+@pytest.mark.asyncio
+async def test_nsjail_backend_runs_plain_code_in_nsjail(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    result = await execute_code(ctx, code="print(42)", language="python")
+    assert result["status"] == "success"
+    backends["nsjail"].assert_called_once_with("print(42)", "python", cet.EXEC_TIMEOUT_SECONDS)
+    backends["docker"].assert_not_called()
 
 
-def test_build_nsjail_command_network_disabled():
-    """nsjail command must NOT include --disable_clone_newnet (§2.4 claims
-    'networking disabled'). By omission, nsjail creates a new empty network
-    namespace — effectively disabling network access."""
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _build_nsjail_command,
-    )
-
-    cmd = _build_nsjail_command("/usr/local/bin/python3", "/tmp/user_code.py")
-    assert "--disable_clone_newnet" not in cmd, (
-        "nsjail must not disable network namespace isolation — manuscript claims networking is disabled"
-    )
+@pytest.mark.asyncio
+@pytest.mark.parametrize("language", ["javascript", "shell"])
+async def test_nsjail_backend_runs_other_languages_in_nsjail(execute_code, ctx, backends, monkeypatch, language):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    await execute_code(ctx, code="x", language=language)
+    backends["nsjail"].assert_called_once()
+    backends["docker"].assert_not_called()
 
 
-def test_build_nsjail_command_resource_limits():
-    """nsjail command must include resource limits matching §2.4 'strict resource
-    limits' claim: address space, open files, and process count."""
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _build_nsjail_command,
-    )
-
-    cmd = _build_nsjail_command("/usr/local/bin/python3", "/tmp/user_code.py")
-    assert "--rlimit_as" in cmd, "Must set address space (memory) limit"
-    assert "--rlimit_nofile" in cmd, "Must set open file descriptor limit"
-    assert "--rlimit_nproc" in cmd, "Must set process count limit"
-    assert "--time_limit" in cmd, "Must set execution time limit"
+@pytest.mark.asyncio
+async def test_nsjail_backend_plot_capture_uses_docker(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    await execute_code(ctx, code="plot()", language="python", generate_plot=True)
+    backends["docker"].assert_called_once()
+    backends["nsjail"].assert_not_called()
 
 
-# ── NSJAIL_AVAILABLE flag ─────────────────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_nsjail_backend_custom_image_uses_docker(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    await execute_code(ctx, code="print(1)", language="python", sandbox_image="my/image:1")
+    backends["docker"].assert_called_once()
+    backends["nsjail"].assert_not_called()
 
 
-def test_nsjail_available_false_when_binary_missing(monkeypatch, tmp_path):
-    """NSJAIL_AVAILABLE is False when the binary path does not exist."""
-    monkeypatch.setenv("NSJAIL_BINARY_PATH", str(tmp_path / "no_such_binary"))
-    import importlib
-    import agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool as mod
-
-    importlib.reload(mod)
-    assert mod.NSJAIL_AVAILABLE is False
-
-
-def test_nsjail_available_true_when_binary_exists(monkeypatch, tmp_path):
-    """NSJAIL_AVAILABLE is True when the binary path exists and is executable."""
-    fake_binary = tmp_path / "nsjail"
-    fake_binary.write_text("#!/bin/sh\n")
-    fake_binary.chmod(0o755)
-    monkeypatch.setenv("NSJAIL_BINARY_PATH", str(fake_binary))
-    import importlib
-    import agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool as mod
-
-    importlib.reload(mod)
-    assert mod.NSJAIL_AVAILABLE is True
+@pytest.mark.asyncio
+async def test_nsjail_backend_fails_closed_without_binary(execute_code, ctx, backends, monkeypatch):
+    """A missing nsjail binary must be an error, not a silent downgrade to Docker."""
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    monkeypatch.setattr(cet.nsjail_runner, "is_available", lambda: False)
+    result = await execute_code(ctx, code="print(42)", language="python")
+    assert result["status"] == "error"
+    assert "nsjail" in result["message"]
+    backends["nsjail"].assert_not_called()
+    backends["docker"].assert_not_called()
 
 
-# ── _run_code_in_sandbox_sync routing ─────────────────────────────────────────
+@pytest.mark.asyncio
+async def test_nsjail_backend_rejects_unsupported_language(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    result = await execute_code(ctx, code="puts 1", language="ruby")
+    assert result["status"] == "error"
+    backends["nsjail"].assert_not_called()
+    backends["docker"].assert_not_called()
 
 
-@patch(
-    "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.ArtifactSandboxSession"
-)
-def test_nsjail_backend_non_plot_uses_execute_command(mock_session_cls, monkeypatch):
-    """When SANDBOX_BACKEND=nsjail and generate_plot=False, execution goes through
-    execute_command (the nsjail path), NOT session.run()."""
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.NSJAIL_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.SANDBOX_BACKEND",
-        "nsjail",
-    )
-    mock_session = MagicMock()
-    mock_session.__enter__ = MagicMock(return_value=mock_session)
-    mock_session.__exit__ = MagicMock(return_value=False)
-    mock_session.execute_command.return_value = MagicMock(
-        exit_code=0, stdout="42\n", stderr=""
-    )
-    mock_session_cls.return_value = mock_session
-
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _run_code_in_sandbox_sync,
-    )
-
-    result = _run_code_in_sandbox_sync(
-        code="print(42)", language="python", generate_plot=False
-    )
-
-    mock_session.execute_command.assert_called_once()
-    mock_session.run.assert_not_called()
-    assert result["exit_code"] == 0
-    assert "42" in result["stdout"]
+@pytest.mark.asyncio
+async def test_docker_backend_never_uses_nsjail(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "docker")
+    result = await execute_code(ctx, code="print(42)", language="python")
+    assert result["status"] == "success"
+    backends["docker"].assert_called_once()
+    backends["nsjail"].assert_not_called()
 
 
-@patch(
-    "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.ArtifactSandboxSession"
-)
-def test_nsjail_backend_plot_falls_back_to_run(mock_session_cls, monkeypatch):
-    """When SANDBOX_BACKEND=nsjail but generate_plot=True, execution falls back to
-    session.run() (ArtifactSandboxSession Docker path) to enable plot capture."""
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.NSJAIL_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.SANDBOX_BACKEND",
-        "nsjail",
-    )
-    mock_session = MagicMock()
-    mock_session.__enter__ = MagicMock(return_value=mock_session)
-    mock_session.__exit__ = MagicMock(return_value=False)
-    mock_run_result = MagicMock(exit_code=0, stdout="", stderr="", plots=[])
-    mock_session.run.return_value = mock_run_result
-    mock_session_cls.return_value = mock_session
-
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _run_code_in_sandbox_sync,
-    )
-
-    _run_code_in_sandbox_sync(
-        code="import matplotlib.pyplot as plt\nplt.show()",
-        language="python",
-        generate_plot=True,
-    )
-
-    mock_session.run.assert_called_once()
-    mock_session.execute_command.assert_not_called()
+@pytest.mark.asyncio
+async def test_unknown_backend_is_reported_as_misconfigured(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "bogus")
+    result = await execute_code(ctx, code="print(42)", language="python")
+    assert result["status"] == "error"
+    assert "misconfigured" in result["message"]
+    backends["nsjail"].assert_not_called()
+    backends["docker"].assert_not_called()
 
 
-@patch(
-    "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.ArtifactSandboxSession"
-)
-def test_docker_backend_always_uses_run(mock_session_cls, monkeypatch):
-    """When SANDBOX_BACKEND=docker, execution always uses session.run() regardless
-    of generate_plot, preserving backward compatibility."""
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.SANDBOX_BACKEND",
-        "docker",
-    )
-    mock_session = MagicMock()
-    mock_session.__enter__ = MagicMock(return_value=mock_session)
-    mock_session.__exit__ = MagicMock(return_value=False)
-    mock_session.run.return_value = MagicMock(
-        exit_code=0, stdout="ok\n", stderr="", plots=[]
-    )
-    mock_session_cls.return_value = mock_session
-
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _run_code_in_sandbox_sync,
-    )
-
-    _run_code_in_sandbox_sync(
-        code="print('ok')", language="python", generate_plot=False
-    )
-    mock_session.run.assert_called_once()
-    mock_session.execute_command.assert_not_called()
-
-
-@patch(
-    "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.ArtifactSandboxSession"
-)
-def test_nsjail_unavailable_falls_back_to_run(mock_session_cls, monkeypatch):
-    """If SANDBOX_BACKEND=nsjail but the binary is missing, execution falls back
-    to session.run() rather than raising an unhandled exception."""
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.NSJAIL_AVAILABLE",
-        False,
-    )
-    monkeypatch.setattr(
-        "agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool.SANDBOX_BACKEND",
-        "nsjail",
-    )
-    mock_session = MagicMock()
-    mock_session.__enter__ = MagicMock(return_value=mock_session)
-    mock_session.__exit__ = MagicMock(return_value=False)
-    mock_session.run.return_value = MagicMock(
-        exit_code=0, stdout="fallback\n", stderr="", plots=[]
-    )
-    mock_session_cls.return_value = mock_session
-
-    from agentic_framework_pkg.sandbox_mcp_server.tools.code_execution_tool import (
-        _run_code_in_sandbox_sync,
-    )
-
-    result = _run_code_in_sandbox_sync(
-        code="print('fallback')", language="python", generate_plot=False
-    )
-    mock_session.run.assert_called_once()
-    assert result["exit_code"] == 0
+@pytest.mark.asyncio
+async def test_nonzero_exit_is_reported_as_error(execute_code, ctx, backends, monkeypatch):
+    monkeypatch.setattr(cet, "SANDBOX_BACKEND", "nsjail")
+    backends["nsjail"].return_value = {"stdout": "", "stderr": "boom", "exit_code": 1, "plots": []}
+    result = await execute_code(ctx, code="raise SystemExit(1)", language="python")
+    assert result["status"] == "error"
+    assert result["exit_code"] == 1
+    assert result["stderr"] == "boom"

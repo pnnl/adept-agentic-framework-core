@@ -295,7 +295,7 @@ spec:
         - name: sandbox-mcp-server
           image: "{{ .Values.sandbox_mcp_server.image.repository }}:{{ .Values.sandbox_mcp_server.image.tag | default .Values.global.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.sandbox_mcp_server.image.pullPolicy | default .Values.global.image.pullPolicy }}
-          {{- if eq (lower .Values.sandbox_mcp_server.backend) "docker" }}
+          {{- if has (lower .Values.sandbox_mcp_server.backend) (list "docker" "nsjail") }}
           securityContext:
             privileged: {{ .Values.sandbox_mcp_server.dockerBackend.privileged }}
           {{- end }}
@@ -348,7 +348,7 @@ spec:
               mountPath: /app/data
             - name: shared-uploads
               mountPath: /app/data/uploaded_files
-            {{- if eq (lower .Values.sandbox_mcp_server.backend) "docker" }}
+            {{- if has (lower .Values.sandbox_mcp_server.backend) (list "docker" "nsjail") }}
             - name: docker-socket
               mountPath: /var/run/docker.sock
             {{- end }}
@@ -361,7 +361,7 @@ spec:
         - name: shared-uploads
           persistentVolumeClaim:
             claimName: {{ include "agentic-framework.fullname" . }}-shared-uploads
-        {{- if eq (lower .Values.sandbox_mcp_server.backend) "docker" }}
+        {{- if has (lower .Values.sandbox_mcp_server.backend) (list "docker" "nsjail") }}
         - name: docker-socket
           hostPath:
             path: {{ .Values.sandbox_mcp_server.dockerBackend.socketPath }}

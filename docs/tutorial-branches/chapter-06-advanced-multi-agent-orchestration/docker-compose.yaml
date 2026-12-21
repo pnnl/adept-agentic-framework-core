@@ -203,10 +203,11 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - SANDBOX_BACKEND=nsjail
       - NSJAIL_BINARY_PATH=/usr/local/bin/nsjail
-    # CRITICAL: The 'privileged' flag serves two purposes:
-    #   1. Enables nsjail to create Linux namespaces (user/pid/mount/net) for process isolation.
-    #   2. Enables Docker-in-Docker: the sandbox MCP server spawns Docker containers via the
-    #      host Docker socket for plot-capturing executions (ArtifactSandboxSession).
+    # 'privileged' lets nsjail create the Linux namespaces (user/pid/mount/net) it uses to
+    # isolate each code run (SANDBOX_BACKEND=nsjail). Plot capture and custom images use
+    # llm-sandbox, which starts sibling containers through the mounted Docker socket; that
+    # socket gives this container root-equivalent access to the host's Docker daemon.
+    # Understand both before enabling this outside a local, single-user setup.
     privileged: true
     ports:
       - "8082:8082"
