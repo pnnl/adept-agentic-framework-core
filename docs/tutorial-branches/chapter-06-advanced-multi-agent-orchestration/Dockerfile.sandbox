@@ -7,7 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     make pkg-config protobuf-compiler \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth=1 https://github.com/google/nsjail.git /nsjail-src \
+ARG NSJAIL_REF=3.4
+
+RUN git clone --branch "${NSJAIL_REF}" --depth=1 https://github.com/google/nsjail.git /nsjail-src \
     && cd /nsjail-src \
     && make -j"$(nproc)" \
     && cp nsjail /usr/local/bin/nsjail
