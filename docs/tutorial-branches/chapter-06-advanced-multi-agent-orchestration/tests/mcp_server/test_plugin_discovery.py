@@ -6,7 +6,6 @@ and forwards kwargs only to functions whose signatures accept them.
 """
 
 import sys
-import types
 import pytest
 from unittest.mock import MagicMock
 
@@ -86,3 +85,38 @@ def test_auto_discovery_empty_package(tmp_path):
         for key in list(sys.modules):
             if key == "empty_tools" or key.startswith("empty_tools."):
                 del sys.modules[key]
+
+
+def test_excluded_and_private_modules_are_skipped(fake_tools_package):
+    pkg_name = fake_tools_package
+    mcp = MagicMock()
+    registered = auto_discover_and_register_tools(
+        mcp, pkg_name, exclude={"simple_tool"}, llm_client=MagicMock()
+    )
+    assert "simple_tool" not in registered
+
+
+def test_main_registers_the_same_modules_as_explicit_registration():
+    """Auto-discovery in main.py must register exactly the modules the
+    explicit calls used to register (no deprecated blast_tool, no helpers)."""
+    from agentic_framework_pkg.mcp_server import main
+
+    mcp = MagicMock()
+    registered = auto_discover_and_register_tools(
+        mcp,
+        tools_package="agentic_framework_pkg.mcp_server.tools",
+        exclude=main.EXCLUDED_TOOL_MODULES,
+        llm_client=MagicMock(),
+    )
+    assert sorted(registered) == sorted(
+        [
+            "alphafold_tool",
+            "blastq_tool",
+            "csv_rag_tool",
+            "general_tools",
+            "multi_agent_tool",
+            "pubchem_tool",
+            "uniprot_tool",
+            "websearch_tool",
+        ]
+    )

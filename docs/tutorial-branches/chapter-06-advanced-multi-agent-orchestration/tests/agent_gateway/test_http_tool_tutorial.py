@@ -23,6 +23,7 @@ def client():
 def clear_tool_manager_before_each_test():
     """Fixture to clear the tool manager's state before each test."""
     tool_manager.registered_tools.clear()
+    tool_manager.tool_configs.clear()
     yield
 
 

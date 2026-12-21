@@ -2,10 +2,12 @@ import aiohttp
 import json
 from typing import Dict, List, Any, Type, Optional
 from langchain.tools import Tool
+from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, create_model
 import os
 import redis.asyncio as aioredis
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 import httpx
 from ..logger_config import get_logger
 from .stdio_tool_wrapper import create_stdio_tool
@@ -39,9 +41,14 @@ def _create_http_tool(config: Dict[str, Any]) -> Tool:
     headers = connection_info.get("headers", {})
 
     async def _http_tool_func(**kwargs) -> str:
+        # GET/DELETE send the arguments as query parameters, other methods as a JSON body.
+        if method.upper() in ("GET", "DELETE"):
+            request_kwargs = {"params": kwargs}
+        else:
+            request_kwargs = {"json": kwargs}
         try:
             async with aiohttp.ClientSession(headers=headers) as session:
-                async with session.request(method, url, json=kwargs) as response:
+                async with session.request(method, url, **request_kwargs) as response:
                     response.raise_for_status()
                     if "application/json" in response.content_type:
                         return json.dumps(await response.json())
@@ -56,11 +63,12 @@ def _create_http_tool(config: Dict[str, Any]) -> Tool:
             )
             return f"An unexpected error occurred: {e}"
 
-    return Tool(
+    # StructuredTool passes the validated arguments as keyword arguments; a plain
+    # Tool is single-input and would pass the whole dict as one positional argument.
+    return StructuredTool.from_function(
+        coroutine=_http_tool_func,
         name=config["name"],
         description=config["description"],
-        func=None,
-        coroutine=_http_tool_func,
         args_schema=_create_args_schema(config.get("args_schema", {})),
     )
 
@@ -133,6 +141,9 @@ class ExternalToolManager:
     def __init__(self):
         self.redis_client = None
         self.registered_tools: Dict[str, Tool] = {}
+        # Config (including the ACL) of every registered tool, so access checks
+        # work even when Redis is unavailable.
+        self.tool_configs: Dict[str, Dict[str, Any]] = {}
         self.protocol_factories = {
             "http": _create_http_tool,
             "stdio": _create_stdio_tool_from_config,
@@ -142,8 +153,15 @@ class ExternalToolManager:
     async def connect_redis(self):
         """Connect to Redis and load persisted tools. Safe to call even if Redis is unavailable."""
         redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-        self.redis_client = aioredis.from_url(redis_url)
+        client = aioredis.from_url(redis_url)
         logger.info(f"ExternalToolManager connecting to Redis at {redis_url}")
+        try:
+            await client.ping()
+        except (RedisConnectionError, RedisTimeoutError, OSError) as e:
+            logger.warning(f"Redis not reachable at {redis_url} ({e}); tools are kept in memory only.")
+            self.redis_client = None
+            return
+        self.redis_client = client
         await self._load_tools_from_redis()
 
     @classmethod
@@ -220,6 +238,7 @@ class ExternalToolManager:
         tool = factory(config)
 
         self.registered_tools[tool_name] = tool
+        self.tool_configs[tool_name] = config
         logger.info(f"Successfully registered '{protocol}' tool: '{tool_name}'")
 
     def get_all_tools(self) -> List[Tool]:
@@ -286,7 +305,7 @@ class ExternalToolManager:
                     f"external_tool:{tool_name}", json.dumps(config)
                 )
                 logger.info(f"Tool '{tool_name}' persisted to Redis.")
-            except RedisConnectionError:
+            except (RedisConnectionError, RedisTimeoutError):
                 logger.warning(
                     f"Tool '{tool_name}' registered in-memory only (Redis not reachable)."
                 )
@@ -300,50 +319,68 @@ class ExternalToolManager:
                 f"Tool '{tool_name}' registered in-memory only (Redis not configured)."
             )
 
+    @staticmethod
+    def _is_authorized(
+        acl: Dict[str, Any], user_id: Optional[str], user_groups: List[str]
+    ) -> bool:
+        """Apply a tool's ACL. Tools without an ACL are not visible to anyone."""
+        if acl.get("global"):
+            return True
+        if user_id and user_id in acl.get("users", []):
+            return True
+        return bool(user_groups) and any(
+            group in acl.get("groups", []) for group in user_groups
+        )
+
     async def get_authorized_tools(
         self, user_id: Optional[str], user_groups: List[str]
     ) -> List[Tool]:
-        """Asynchronously returns a list of tools that the user is authorized to use."""
+        """Return the tools the user is authorized to use.
+
+        Redis is the shared source of truth when it is reachable (it also holds tools
+        registered by other gateway instances). Without Redis, the ACLs stored in memory
+        are applied instead. Either way, access rules are always enforced.
+        """
+        configs: Optional[List[Dict[str, Any]]] = None
+        if self.redis_client is not None:
+            try:
+                configs = []
+                async for key in self.redis_client.scan_iter("external_tool:*"):
+                    config_json = await self.redis_client.get(key)
+                    if config_json:
+                        configs.append(json.loads(config_json))
+            except (RedisConnectionError, RedisTimeoutError):
+                logger.warning(
+                    "Redis not reachable; checking ACLs against in-memory tool configs."
+                )
+                configs = None
+            except Exception as e:
+                logger.error(
+                    f"Error retrieving authorized tools from Redis: {e}", exc_info=True
+                )
+                raise
+
+        if configs is None:
+            configs = list(self.tool_configs.values())
+        else:
+            # Include file-based tools, which are not stored in Redis.
+            redis_names = {c.get("name") for c in configs}
+            configs += [
+                c for name, c in self.tool_configs.items() if name not in redis_names
+            ]
+
         authorized_tools = []
-        if self.redis_client is None:
-            # No Redis: return all registered tools from in-memory store
-            return list(self.registered_tools.values())
-
-        # Load all tools from Redis to check ACLs
-        try:
-            async for key in self.redis_client.scan_iter("external_tool:*"):
-                config_json = await self.redis_client.get(key)
-                if config_json:
-                    config = json.loads(config_json)
-                    tool_id = config.get("name")
-                    acl = config.get("acl", {})
-
-                    if acl.get("global"):
-                        authorized_tools.append(self.registered_tools[tool_id])
-                        continue
-
-                    if user_id and user_id in acl.get("users", []):
-                        authorized_tools.append(self.registered_tools[tool_id])
-                        continue
-
-                    if user_groups and any(
-                        group in acl.get("groups", []) for group in user_groups
-                    ):
-                        authorized_tools.append(self.registered_tools[tool_id])
-                        continue
-        except RedisConnectionError:
-            logger.warning(
-                "Redis not reachable, returning all in-memory registered tools."
-            )
-            return list(self.registered_tools.values())
-        except Exception as e:
-            logger.error(
-                f"Error retrieving authorized tools from Redis: {e}", exc_info=True
-            )
-            raise
-
+        for config in configs:
+            tool_id = config.get("name")
+            if tool_id not in self.registered_tools:
+                # Registered by another gateway instance: build it locally.
+                try:
+                    self._register_tool_from_config(config)
+                except ValueError as e:
+                    logger.error(f"Skipping tool '{tool_id}' from Redis: {e}")
+                    continue
+            if self._is_authorized(config.get("acl", {}), user_id, user_groups):
+                authorized_tools.append(self.registered_tools[tool_id])
         return authorized_tools
 
 
-# Global instance of the tool manager
-tool_manager = ExternalToolManager()

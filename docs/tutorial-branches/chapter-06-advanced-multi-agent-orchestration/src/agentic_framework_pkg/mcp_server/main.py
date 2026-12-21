@@ -6,10 +6,9 @@ necessary middleware (like request logging), and registering all the tool module
 that this server will expose. It orchestrates the startup process, including
 database initialization and the configuration of the Uvicorn server.
 
-The tool registration is handled by the `setup_mcp_server` function, which
-imports and calls the `register_tools` function from each relevant tool module
-(e.g., `general_tools`, `csv_rag_tool`, `mcp_tool_proxy`). This modular
-approach allows for easy addition or removal of toolsets.
+Tool registration is handled by `setup_mcp_server`, which uses the plugin
+loader (`plugin_loader.py`) to discover every module in `tools/` that defines
+`register_tools` and call it. Adding a toolset means adding a module there.
 """
 
 import uvicorn
@@ -26,16 +25,7 @@ if os.path.exists(".env"):
 
 from .server import mcp
 from .state_manager import initialize_db
-from .tools import (
-    general_tools,
-    csv_rag_tool,
-    uniprot_tool,
-    websearch_tool,
-    blastq_tool,
-    pubchem_tool,
-    alphafold_tool,
-    multi_agent_tool,
-)
+from .plugin_loader import auto_discover_and_register_tools
 from ..core.llm_agnostic_layer import LLMAgnosticClient
 from ..logger_config import get_logger  # Use centralized logger
 
@@ -103,23 +93,27 @@ async def log_request_middleware(request: Request, call_next):
 llm_agnostic_client_instance = LLMAgnosticClient()
 
 
+# Modules in tools/ that are not plugins to register:
+# - blast_tool: deprecated, replaced by blastq_tool.
+# - mcp_tool_proxy, vector_store_mcp_tools: helper modules, not registered as tools.
+EXCLUDED_TOOL_MODULES = {"blast_tool", "mcp_tool_proxy", "vector_store_mcp_tools"}
+
+
 def setup_mcp_server(mcp_instance: mcp = mcp) -> FastAPI:
     """Sets up the MCP server instance by registering tools.
 
-    Tools are registered explicitly for pedagogical clarity.
-    For auto-discovery (§2.5 step 4), see plugin_loader.py which can
-    replace the explicit calls below with a single scan of the tools/ directory.
+    Earlier chapters register each tool explicitly. Here the plugin loader
+    discovers every module in tools/ that defines ``register_tools`` and calls it,
+    so a new tool only has to be dropped into that directory.
     """
     logger.info("Setting up MCP server and registering tools...")
-    general_tools.register_tools(mcp)
-    csv_rag_tool.register_tools(mcp, llm_agnostic_client_instance)
-    uniprot_tool.register_tools(mcp)
-    websearch_tool.register_tools(mcp)
-    blastq_tool.register_tools(mcp)
-    multi_agent_tool.register_tools(mcp, llm_agnostic_client_instance)
-    pubchem_tool.register_tools(mcp)
-    alphafold_tool.register_tools(mcp, llm_agnostic_client_instance)
-    logger.info("MCP tools registered.")
+    registered = auto_discover_and_register_tools(
+        mcp_instance,
+        tools_package=f"{__package__}.tools",
+        exclude=EXCLUDED_TOOL_MODULES,
+        llm_client=llm_agnostic_client_instance,
+    )
+    logger.info(f"MCP tools registered from: {', '.join(sorted(registered))}")
 
     # Get the FastAPI app from FastMCP
     actual_fastapi_app = mcp_instance.http_app()
