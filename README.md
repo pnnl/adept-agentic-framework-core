@@ -1,7 +1,37 @@
 
 # ADEPT: Agentic Discovery and Exploration Platform for Tools
 
+> **This repository is the original pedagogical core of ADEPT.** For the latest production-ready version with full platform capabilities, see [pnnl/adept-agentic](https://github.com/pnnl/adept-agentic).
+
 ADEPT is a modular framework for building agentic scientific applications using the Model Context Protocol (MCP) and Streamlit. It demonstrates how to integrate LLMs, agentic tools, and workflows for scientific discovery, with a focus on teaching and rapid prototyping.
+
+This core repository contains the 7-chapter tutorial progression (Chapters 0-6) that introduces fundamental concepts from basic MCP tool wrapping through multi-agent orchestration. It serves as the foundation upon which the extended platform was built.
+
+---
+
+## ADEPT Extended Platform
+
+The extended version of ADEPT ([pnnl/adept-agentic](https://github.com/pnnl/adept-agentic)) builds on this core with production-grade capabilities:
+
+- **Three-tier secure architecture** with JWT authentication (Keycloak), RBAC, and session isolation
+- **OpenAI-compatible Responses API** with full SSE streaming
+- **Agent-to-Agent (A2A) federation** for multi-gateway mesh communication
+- **HPC integration** (Slurm job submission, workspace management, SIF containers)
+- **Sandboxed code execution** with nsjail isolation
+- **Cloud deployment automation** (AWS CDK, Ansible, Helm/Kubernetes)
+- **ASOPB security scanning and release pipeline** — SCA (Grype CVE), SAST (regex + TruffleHog secrets), DAST (Promptfoo LLM-as-a-judge red-teaming), NER/PII detection, and toxicity filtering
+- **Claude Code skills** for AI-assisted development workflows
+
+| Resource | Link |
+|----------|------|
+| Extended Repository | [github.com/pnnl/adept-agentic](https://github.com/pnnl/adept-agentic) |
+| Wiki | [github.com/pnnl/adept-agentic/wiki](https://github.com/pnnl/adept-agentic/wiki) |
+| Documentation Site | [pnnl.github.io/adept-agentic](https://pnnl.github.io/adept-agentic/) |
+| Release Notes | [Latest Release](https://github.com/pnnl/adept-agentic/releases) |
+
+---
+
+## This Repository (Core)
 
 **Key Features:**
 - Modular architecture: Streamlit UI, OpenWebUI backend, MCP tool servers, and Langchain agent orchestration
@@ -12,7 +42,6 @@ ADEPT is a modular framework for building agentic scientific applications using 
 - **Progressive learning path**: 7 tutorial chapters (0-6) with increasing complexity
 
 For a detailed walkthrough, see the [Agentic Framework Tutorial](docs/agentic-framework-tutorial.md). Each tutorial chapter builds upon the previous one, allowing users to learn progressively from basic concepts to advanced multi-agent orchestration.
-
 
 ---
 
@@ -50,15 +79,15 @@ For a detailed walkthrough, see the [Agentic Framework Tutorial](docs/agentic-fr
 
 ---
 
-
 ## Contributing
 
 Contributions are welcome! Please open issues or pull requests for bug fixes, new tools, or documentation improvements. See [local_development.md](docs/local_development.md) for developer setup.
 
+For contributions to the extended platform, please visit [pnnl/adept-agentic](https://github.com/pnnl/adept-agentic).
+
 All contributors must follow the [Pacific Northwest National Laboratory](https://www.pnnl.gov/) open source guidelines and include the appropriate [disclaimer](DISCLAIMER) and [license](LICENSE) notices.
 
 ---
-
 
 ## Citation
 
@@ -68,15 +97,19 @@ If you use ADEPT in your research, please cite:
 
 ---
 
-
 ## Documentation & Resources
 
+**Core (this repository):**
 - [Tutorial: Setup, Tool Development, Example Workflows](docs/agentic-framework-tutorial.md)
 - [Tool User Guide](docs/agentic-framework-tool-user-guide.md)
 - [Sample User Queries](docs/agentic-framework-user-queries.md)
 - [Licenses](docs/agentic-framework-licenses.md)
 - [Helm/Kubernetes Deployment Guide](infra/helm/README.md)
 
----
+**Extended platform:**
+- [ADEPT Wiki](https://github.com/pnnl/adept-agentic/wiki)
+- [Platform Documentation](https://pnnl.github.io/adept-agentic/)
+- [Cloud VM Deployment Guide](https://pnnl.github.io/adept-agentic/deployment/cloud-vm-deployment/)
+- [Slurm HPC Integration](https://pnnl.github.io/adept-agentic/hpc/slurm-integration/)
 
-```
+---
