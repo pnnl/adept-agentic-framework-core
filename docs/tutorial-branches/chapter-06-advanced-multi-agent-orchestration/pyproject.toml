@@ -50,7 +50,7 @@ dependencies = [
     "httpx", # For making robust HTTP requests to APIs
     "python-jose", # For JWT validation
     "python-keycloak", # For Keycloak admin operations
-    "aioredis", # For asynchronous Redis client
+    "redis>=5.0", # For asynchronous Redis client (redis.asyncio replaces deprecated aioredis)
     "langgraph-checkpoint-redis", # For Redis-backed LangGraph checkpointing
 ]
 
@@ -88,3 +88,8 @@ target-version = "py311" # Align with project's requires-python
 [tool.ruff.lint]
 select = ["E"] #, "F", "I", "W", "C", "N", "D", "B", "T", "S", "A", "G"] # A common set of rules
 ignore = ["E501"] # Ignore line too long
+
+[tool.pytest.ini_options]
+markers = [
+    "nsjail: runs code in a real nsjail jail (needs Linux and a privileged container)",
+]

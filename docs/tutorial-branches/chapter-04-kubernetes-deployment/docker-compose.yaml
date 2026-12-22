@@ -133,11 +133,13 @@ services:
       - LOGGING_LEVEL=${LOGGING_LEVEL:-DEBUG}
       - MCP_SERVER_URL_FOR_LANGCHAIN=http://mcp_server:8080/mcp
       - HPC_MCP_SERVER_URL_FOR_LANGCHAIN=http://mcp_server:8080/mcp # Set the exact var name used by mcp_langchain_tools.py; but point to the other MCP server that hosts the RAG tools
-    # CRITICAL: The 'privileged' flag is required for llm-sandbox (nsjail) to function correctly.
-    # This grants the container extended privileges on the host machine.
-    # Understand the security implications before enabling this in production environments.
-    # An alternative is to use 'cap_add' with specific capabilities like SYS_ADMIN, SETUID, SETGID,
-    # but 'privileged' is the simplest way to ensure it works.
+      - SANDBOX_BACKEND=nsjail
+      - NSJAIL_BINARY_PATH=/usr/local/bin/nsjail
+    # 'privileged' lets nsjail create the Linux namespaces (user/pid/mount/net) it uses to
+    # isolate each code run (SANDBOX_BACKEND=nsjail). Plot capture and custom images use
+    # llm-sandbox, which starts sibling containers through the mounted Docker socket; that
+    # socket gives this container root-equivalent access to the host's Docker daemon.
+    # Understand both before enabling this outside a local, single-user setup.
     privileged: true
     ports:
       - "8082:8082"

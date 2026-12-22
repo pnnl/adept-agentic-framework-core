@@ -1,5 +1,27 @@
-# Use the official Python image as a parent image
+# ── nsjail build stage ────────────────────────────────────────────────────────
+FROM python:3.11-slim AS nsjail-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    autoconf bison flex gcc g++ git \
+    libprotobuf-dev libnl-route-3-dev libtool \
+    make pkg-config protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pin nsjail to a release tag so sandbox builds are reproducible.
+ARG NSJAIL_VERSION=3.6
+RUN git clone --depth=1 --branch ${NSJAIL_VERSION} https://github.com/google/nsjail.git /nsjail-src \
+    && cd /nsjail-src \
+    && make -j"$(nproc)" \
+    && cp nsjail /usr/local/bin/nsjail
+
+# Check the binary runs (nsjail --help prints usage but exits non-zero)
+RUN nsjail --help 2>&1 | grep -q "Usage"
+
+# ── main sandbox image ─────────────────────────────────────────────────────────
 FROM python:3.11-slim
+
+# Copy nsjail binary from build stage
+COPY --from=nsjail-builder /usr/local/bin/nsjail /usr/local/bin/nsjail
 
 # Create the non-root user and group in the final stage
 # Use build arguments to allow for templatization and customization
@@ -8,7 +30,7 @@ ARG APP_GROUP=appuser
 ARG APP_UID=1000
 ARG APP_GID=1000 
 ARG DOCKER_GID=999 # Add a build argument for the Docker GID
- 
+
 RUN addgroup --system --gid ${APP_GID} ${APP_GROUP} && \
     adduser --system --uid ${APP_UID} --ingroup ${APP_GROUP} --disabled-password --gecos "" ${APP_USER}
 
@@ -25,9 +47,10 @@ WORKDIR ${HOME}
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# Install system dependencies required for llm-sandbox (nsjail) and other tools
+# Install system dependencies for llm-sandbox (Docker-out-of-Docker) and nsjail runtime libs
 # build-essential is needed for some pip packages that compile C code. docker.io provides the docker client.
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential git docker.io && \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential git docker.io \
+    libprotobuf32 libnl-route-3-200 nodejs && \
     apt-get clean && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/*

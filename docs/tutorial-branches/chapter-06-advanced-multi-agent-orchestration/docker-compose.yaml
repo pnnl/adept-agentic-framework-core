@@ -201,6 +201,13 @@ services:
       - HPC_MCP_SERVER=http://mcp_server:8080/mcp
       - VECTOR_DB_URL=http://vector_db_server:8001
       - REDIS_URL=redis://redis:6379/0
+      - SANDBOX_BACKEND=nsjail
+      - NSJAIL_BINARY_PATH=/usr/local/bin/nsjail
+    # 'privileged' lets nsjail create the Linux namespaces (user/pid/mount/net) it uses to
+    # isolate each code run (SANDBOX_BACKEND=nsjail). Plot capture and custom images use
+    # llm-sandbox, which starts sibling containers through the mounted Docker socket; that
+    # socket gives this container root-equivalent access to the host's Docker daemon.
+    # Understand both before enabling this outside a local, single-user setup.
     privileged: true
     ports:
       - "8082:8082"
